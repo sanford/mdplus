@@ -18,6 +18,11 @@ pub fn is_mermaid(info: &str) -> bool {
         .is_some_and(|lang| lang.eq_ignore_ascii_case("mermaid"))
 }
 
+/// Whether a fence's info string makes it math (GitHub's ```` ```math ````).
+pub fn is_math(info: &str) -> bool {
+    language(info).eq_ignore_ascii_case("math")
+}
+
 #[cfg(feature = "highlight")]
 pub use highlighting::*;
 

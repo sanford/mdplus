@@ -52,6 +52,127 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The folder a document's local links and pictures may reach: the
+/// nearest one above it with `.obsidian` or `.git` in it (its vault or
+/// repository), else the home
+/// folder if it's in it, else its own folder. A cloned repository or a
+/// downloaded file shouldn't reach the rest of the disk.
+pub fn root_for(file: &Path) -> PathBuf {
+    let dir = file.parent().unwrap_or(file);
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    if let Some(repo) = dir
+        .ancestors()
+        .find(|d| d.join(".obsidian").is_dir() || d.join(".git").exists())
+    {
+        return repo.to_path_buf();
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .and_then(|h| h.canonicalize().ok());
+    match home {
+        Some(home) if dir.starts_with(&home) && dir != home => home,
+        _ => dir,
+    }
+}
+
+/// `path`, if it's inside `root` once links and `..` are resolved (so
+/// neither can lead out); `None` if it isn't, or isn't there.
+pub fn confined(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    path.starts_with(&root).then_some(path)
+}
+
+/// The files under a folder by name, to find what wiki links and embeds
+/// name as Obsidian does: `[[Trip plan]]` is `Trip plan.md` wherever it
+/// is; when two share a name, the one nearest the top wins.
+#[derive(Clone, Debug, Default)]
+pub struct WikiIndex {
+    /// Lowercased file name, and its paths, nearest the top first.
+    files: std::collections::HashMap<String, Vec<PathBuf>>,
+}
+
+/// The most files [`WikiIndex::build`] reads, so a link in a document at
+/// the top of a huge folder doesn't walk the whole disk.
+const WIKI_MAX_FILES: usize = 200_000;
+
+impl WikiIndex {
+    /// Every file under `root`, hidden folders (`.git`, `.obsidian`) left out.
+    pub fn build(root: &Path) -> WikiIndex {
+        let mut files: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+        let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+        let mut seen = 0;
+        while let Some(dir) = queue.pop_front() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    queue.push_back(entry.path());
+                } else {
+                    seen += 1;
+                    if seen > WIKI_MAX_FILES {
+                        return WikiIndex { files };
+                    }
+                    files
+                        .entry(name.to_lowercase())
+                        .or_default()
+                        .push(entry.path());
+                }
+            }
+        }
+        WikiIndex { files }
+    }
+
+    /// The file a wiki link's target names (`Trip plan`, `Trip plan#Day 2`,
+    /// `shot.png`, `Trips/Trip plan`), if there is one.
+    pub fn resolve(&self, target: &str) -> Option<&Path> {
+        let name = target.split(['#', '^']).next().unwrap_or("").trim();
+        if name.is_empty() {
+            return None;
+        }
+        let (dirs, file) = match name.rsplit_once('/') {
+            Some((d, f)) => (Some(d), f),
+            None => (None, name),
+        };
+        let has_ext = file
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| !e.contains(' ') && e.len() <= 5);
+        let wanted = [file.to_lowercase(), format!("{}.md", file.to_lowercase())];
+        for key in wanted
+            .iter()
+            .skip(usize::from(!has_ext))
+            .chain(wanted.iter().take(usize::from(has_ext)))
+        {
+            let found = self.files.get(key).and_then(|paths| {
+                paths.iter().find(|p| match dirs {
+                    Some(d) => p.parent().is_some_and(|parent| {
+                        parent
+                            .to_string_lossy()
+                            .to_lowercase()
+                            .ends_with(&d.to_lowercase())
+                    }),
+                    None => true,
+                })
+            });
+            if let Some(p) = found {
+                return Some(p);
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,5 +187,65 @@ mod tests {
         assert_eq!(local_path("https://x.io/a.md"), None);
         assert_eq!(local_path("mailto:me@x.io"), None);
         assert_eq!(local_path("C:/x.md").as_deref(), Some("C:/x.md"));
+    }
+
+    #[test]
+    fn keeps_links_inside_the_root() {
+        let dir = std::env::temp_dir().join(format!("mdplus-root-{}", std::process::id()));
+        let notes = dir.join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(dir.join("outside.txt"), "").unwrap();
+        std::fs::write(notes.join("in.md"), "").unwrap();
+        assert!(confined(&notes, &notes.join("in.md")).is_some());
+        assert!(confined(&notes, &notes.join("../outside.txt")).is_none());
+        assert!(confined(&notes, &notes.join("gone.md")).is_none());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("outside.txt"), notes.join("sneaky")).unwrap();
+            assert!(confined(&notes, &notes.join("sneaky")).is_none());
+        }
+        std::fs::create_dir_all(dir.join("repo/.git")).unwrap();
+        std::fs::create_dir_all(dir.join("repo/docs")).unwrap();
+        assert_eq!(
+            root_for(&dir.join("repo/docs/a.md")),
+            dir.join("repo").canonicalize().unwrap()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_wiki_targets_by_name() {
+        let dir = std::env::temp_dir().join(format!("mdplus-wiki-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Trips/old")).unwrap();
+        std::fs::create_dir_all(dir.join(".obsidian")).unwrap();
+        for f in [
+            "Trips/Trip plan.md",
+            "Trips/old/Trip plan.md",
+            "shot.png",
+            ".obsidian/x.md",
+            "v1.2 notes.md",
+        ] {
+            std::fs::write(dir.join(f), "").unwrap();
+        }
+        let index = WikiIndex::build(&dir);
+        assert_eq!(
+            index.resolve("trip plan#Day 2"),
+            Some(dir.join("Trips/Trip plan.md").as_path())
+        );
+        assert_eq!(
+            index.resolve("old/Trip plan"),
+            Some(dir.join("Trips/old/Trip plan.md").as_path())
+        );
+        assert_eq!(
+            index.resolve("shot.png"),
+            Some(dir.join("shot.png").as_path())
+        );
+        assert_eq!(
+            index.resolve("v1.2 notes"),
+            Some(dir.join("v1.2 notes.md").as_path())
+        );
+        assert_eq!(index.resolve("x"), None);
+        assert_eq!(index.resolve("Nowhere"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

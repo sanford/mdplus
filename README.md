@@ -1,6 +1,7 @@
 # mdplus
 
-Markdown+ documents for Rust: GitHub-flavored Markdown read into blocks and
+Markdown+ documents for Rust: GitHub-flavored Markdown, and Obsidian's
+additions (callouts, wiki links, embeds, highlights), read into blocks and
 inline text that any renderer can lay out, a terminal's or a window's. It's
 the part of [lsmd](https://github.com/sanford/lsmd) that isn't about the
 terminal, and SuperCapture uses it to show notes.

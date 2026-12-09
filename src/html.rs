@@ -7,7 +7,7 @@
 //! what they mean is kept where it's simple (breaks, headings, emphasis,
 //! links, image alt text).
 
-use crate::doc::{Inline, Style};
+use crate::doc::{Inline, Picture, Style};
 
 /// Tags that start a new line.
 const BLOCK: &[&str] = &[
@@ -250,13 +250,50 @@ fn img(tag: &str) -> Img {
 }
 
 fn image(tag: &str) -> Inline {
-    let Img { src, alt, .. } = img(tag);
-    Inline::Image {
-        url: src,
+    let Img {
+        src,
         alt,
+        width,
+        height,
+    } = img(tag);
+    let mut picture = Picture::new(src, alt);
+    picture.width = width;
+    picture.height = height;
+    picture.tag = true;
+    Inline::Image {
+        picture,
         style: Style::default(),
-        tag: true,
     }
+}
+
+/// A `<details>` that `html` starts with: its summary (empty without a
+/// `<summary>`), whether it starts open, and the HTML after the summary.
+pub fn details(html: &str) -> Option<(Vec<Inline>, bool, String)> {
+    let start = html.len() - html.trim_start().len();
+    let rest = &html[start..];
+    if !rest.get(..8)?.eq_ignore_ascii_case("<details") {
+        return None;
+    }
+    let tag_end = rest.find('>')?;
+    let tag = &rest[1..tag_end];
+    let open = tag
+        .split(|c: char| c.is_whitespace() || c == '/')
+        .skip(1)
+        .any(|a| a.eq_ignore_ascii_case("open") || a.to_ascii_lowercase().starts_with("open="));
+    let after = &rest[tag_end + 1..];
+    let trimmed = after.trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("<summary")
+        && let Some(close) = lower.find("</summary")
+    {
+        let inner_start = trimmed.find('>')? + 1;
+        let summary = block(&trimmed[inner_start..close.max(inner_start)]);
+        let end = trimmed[close..]
+            .find('>')
+            .map_or(trimmed.len(), |e| close + e + 1);
+        return Some((summary, open, trimmed[end..].to_string()));
+    }
+    Some((Vec::new(), open, after.to_string()))
 }
 
 fn style(stack: &[String]) -> Style {
@@ -454,8 +491,8 @@ mod tests {
             .map(|p| match p {
                 Inline::Text(t, _) => t.clone(),
                 Inline::Break => "\n".into(),
-                Inline::Image { alt, .. } if alt.is_empty() => "[image]".into(),
-                Inline::Image { alt, .. } => format!("[image: {alt}]"),
+                Inline::Image { picture, .. } if picture.alt.is_empty() => "[image]".into(),
+                Inline::Image { picture, .. } => format!("[image: {}]", picture.alt),
                 _ => String::new(),
             })
             .collect()

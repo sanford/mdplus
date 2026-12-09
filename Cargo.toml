@@ -25,3 +25,7 @@ image = { version = "0.25", default-features = false, optional = true }
 # mermaid-rs-renderer uses). Pinned: early and single-maintainer.
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false, optional = true }
 resvg = { version = "0.47.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
+
+# Its own lints, rustc's and clippy's defaults. Saying so keeps cargo from
+# asking, when a workspace with lints of its own builds it from a path.
+[lints]

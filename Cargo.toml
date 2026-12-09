@@ -2,8 +2,9 @@
 name = "mdplus"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Markdown+ documents: GitHub-flavored Markdown read for any renderer, with links, code highlighting and Mermaid diagrams"
-repository = "https://github.com/sanford/lsmd"
+repository = "https://github.com/sanford/mdplus"
 license = "MPL-2.0"
 keywords = ["markdown", "commonmark", "gfm", "mermaid", "renderer"]
 categories = ["text-processing", "parser-implementations"]
@@ -16,14 +17,11 @@ highlight = ["dep:syntect", "dep:two-face"]
 diagrams = ["dep:mermaid-rs-renderer", "dep:resvg", "dep:image"]
 
 [dependencies]
-comrak.workspace = true
-syntect = { workspace = true, optional = true }
-two-face = { workspace = true, optional = true }
-image = { workspace = true, optional = true }
+comrak = { version = "1.1.0", default-features = false }
+syntect = { version = "5.3.0", default-features = false, features = ["parsing", "regex-fancy", "dump-load"], optional = true }
+two-face = { version = "0.5.2", default-features = false, features = ["syntect-fancy"], optional = true }
+image = { version = "0.25", default-features = false, optional = true }
 # Mermaid diagrams: laid out as SVG and drawn to pixels by resvg (the version
 # mermaid-rs-renderer uses). Pinned: early and single-maintainer.
 mermaid-rs-renderer = { version = "=0.3.1", default-features = false, optional = true }
 resvg = { version = "0.47.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
-
-# Lints are its own, not a workspace's it's built in.
-[lints]

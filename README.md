@@ -33,5 +33,12 @@ With its default features:
 `links` resolves links that point into the file system, and `html` reads
 HTML blocks on their own.
 
+```toml
+[dependencies]
+mdplus = "0.1"
+# Or just the document model, without syntect, resvg and Mermaid:
+# mdplus = { version = "0.1", default-features = false }
+```
+
 Licensed under the [Mozilla Public License 2.0](LICENSE): use it in
 anything, open or closed; changes to its own files stay open.

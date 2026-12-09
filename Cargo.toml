@@ -2,7 +2,7 @@
 name = "mdplus"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "Markdown+ documents: GitHub-flavored Markdown read for any renderer, with links, code highlighting and Mermaid diagrams"
 repository = "https://github.com/sanford/mdplus"
 license = "MPL-2.0"

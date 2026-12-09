@@ -1,8 +1,8 @@
 [package]
 name = "mdplus"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.100"
 description = "Markdown+ documents: GitHub-flavored Markdown with Obsidian's additions, read for any renderer, with links, code highlighting and Mermaid diagrams"
 repository = "https://github.com/sanford/mdplus"
 license = "MPL-2.0"

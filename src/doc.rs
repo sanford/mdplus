@@ -910,15 +910,15 @@ impl Reader {
                 self.children(node, with(|s| s.link = true), out);
                 out.push(Inline::LinkEnd);
             }
-            NodeValue::WikiLink(_) if let Some(picture) = embed(node) => {
-                out.push(Inline::Image { picture, style })
-            }
-            // A note embedded reads as a link to it.
-            NodeValue::WikiLink(link) => {
-                out.push(Inline::LinkStart(self.add_link(&link.url, true)));
-                self.children(node, with(|s| s.link = true), out);
-                out.push(Inline::LinkEnd);
-            }
+            NodeValue::WikiLink(link) => match embed(node) {
+                Some(picture) => out.push(Inline::Image { picture, style }),
+                // A note embedded reads as a link to it.
+                None => {
+                    out.push(Inline::LinkStart(self.add_link(&link.url, true)));
+                    self.children(node, with(|s| s.link = true), out);
+                    out.push(Inline::LinkEnd);
+                }
+            },
             NodeValue::Image(link) => out.push(Inline::Image {
                 picture: Picture::new(link.url.clone(), plain_text(node)),
                 style,

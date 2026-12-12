@@ -8,7 +8,7 @@ terminal, and SuperCapture uses it to show notes.
 
 ```rust
 let doc = mdplus::parse("---\ntype: note\n---\n# Trip plan\n\nPack the **camera**.\n");
-assert_eq!(doc.front_matter.unwrap().get("type"), Some("note"));
+assert_eq!(doc.front_matter.unwrap().get("type").as_deref(), Some("note"));
 for block in &doc.blocks {
     // Heading, Paragraph, List, Table, Code, Alert, Pictures, Footnote…
     // each with the source lines it came from.

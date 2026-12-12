@@ -10,6 +10,7 @@
 use crate::code;
 use comrak::nodes::{AlertType, ListDelimType, ListType, NodeValue, TableAlignment};
 use comrak::{Anchorizer, Arena, Node, parse_document};
+use std::borrow::Cow;
 
 /// How deeply blocks, or inline text, may nest before the rest is kept as
 /// plain text. Hostile files can nest thousands deep, which would overflow
@@ -59,15 +60,86 @@ impl FrontMatter {
         })
     }
 
-    /// The value of `key`, with any quotes around it taken off.
-    pub fn get(&self, key: &str) -> Option<&str> {
+    /// The value of `key`, read as YAML reads a one-line value: in double
+    /// quotes, its escapes (`\"`, `\\`, `\n`, `\u00e9`…) read; in single
+    /// quotes, `''` read as `'`. Borrowed when it has none.
+    pub fn get(&self, key: &str) -> Option<Cow<'_, str>> {
         let (_, value) = self.fields().find(|(k, _)| *k == key)?;
-        let unquoted = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')));
-        Some(unquoted.unwrap_or(value))
+        if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+            return Some(double_quoted(inner));
+        }
+        if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+            return Some(if inner.contains("''") {
+                Cow::Owned(inner.replace("''", "'"))
+            } else {
+                Cow::Borrowed(inner)
+            });
+        }
+        Some(Cow::Borrowed(value))
     }
+}
+
+/// A double-quoted YAML value's text, between its quotes, with its escapes
+/// read. An escape YAML doesn't have is kept as written.
+fn double_quoted(inner: &str) -> Cow<'_, str> {
+    if !inner.contains('\\') {
+        return Cow::Borrowed(inner);
+    }
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(e) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        let simple = match e {
+            '0' => Some('\0'),
+            'a' => Some('\u{7}'),
+            'b' => Some('\u{8}'),
+            't' | '\t' => Some('\t'),
+            'n' => Some('\n'),
+            'v' => Some('\u{b}'),
+            'f' => Some('\u{c}'),
+            'r' => Some('\r'),
+            'e' => Some('\u{1b}'),
+            ' ' | '"' | '/' | '\\' => Some(e),
+            'N' => Some('\u{85}'),
+            '_' => Some('\u{a0}'),
+            'L' => Some('\u{2028}'),
+            'P' => Some('\u{2029}'),
+            _ => None,
+        };
+        if let Some(c) = simple {
+            out.push(c);
+            continue;
+        }
+        let digits = match e {
+            'x' => 2,
+            'u' => 4,
+            'U' => 8,
+            _ => 0,
+        };
+        let hex: String = chars.clone().take(digits).collect();
+        let code =
+            (digits > 0 && hex.len() == digits && hex.chars().all(|h| h.is_ascii_hexdigit()))
+                .then(|| u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32))
+                .flatten();
+        match code {
+            Some(c) => {
+                out.push(c);
+                chars.nth(digits - 1);
+            }
+            None => {
+                out.push('\\');
+                out.push(e);
+            }
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// A block, and the 1-based source lines (first, last) it came from.
@@ -1048,12 +1120,35 @@ mod tests {
     }
 
     #[test]
+    fn reads_quoted_values_as_yaml_does() {
+        let md = concat!(
+            "---\n",
+            "plain: a: b\n",
+            "url: \"https://a.com/?q=\\\"x\\\"&p=C:\\\\dir\"\n",
+            "lines: \"one\\ntwo\\ttab \\u00e9 \\x41 \\U0001F600 \\/\"\n",
+            "odd: \"\\q \\u12 \\\"\n",
+            "single: 'it''s \\n kept'\n",
+            "---\n",
+        );
+        let fm = parse(md).front_matter.unwrap();
+        assert!(matches!(fm.get("plain"), Some(Cow::Borrowed("a: b"))));
+        assert_eq!(
+            fm.get("url").as_deref(),
+            Some("https://a.com/?q=\"x\"&p=C:\\dir")
+        );
+        assert_eq!(fm.get("lines").as_deref(), Some("one\ntwo\ttab é A 😀 /"));
+        assert_eq!(fm.get("odd").as_deref(), Some("\\q \\u12 \\"));
+        assert_eq!(fm.get("single").as_deref(), Some("it's \\n kept"));
+        assert_eq!(fm.get("missing"), None);
+    }
+
+    #[test]
     fn reads_a_note() {
         let md = "---\nsupercapture: note\ntype: bookmark\nurl: \"https://x.io/\"\n---\n\n# Trip *plan*\n\nPack the **camera** and [the list](list.md).\n\n- [x] Day 1\n- [ ] Day 2\n\n```rust\nfn main() {}\n```\n";
         let doc = parse(md);
         let fm = doc.front_matter.as_ref().unwrap();
-        assert_eq!(fm.get("type"), Some("bookmark"));
-        assert_eq!(fm.get("url"), Some("https://x.io/"));
+        assert_eq!(fm.get("type").as_deref(), Some("bookmark"));
+        assert_eq!(fm.get("url").as_deref(), Some("https://x.io/"));
         assert_eq!(fm.lines, (1, 5));
         assert_eq!(fm.text.lines().next(), Some("supercapture: note"));
         assert_eq!(

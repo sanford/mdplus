@@ -10,6 +10,8 @@ pub mod diagram;
 mod doc;
 pub mod html;
 pub mod links;
+mod spans;
 
 pub use comrak;
 pub use doc::*;
+pub use spans::{Span, SpanKind, spans};

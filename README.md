@@ -24,6 +24,15 @@ Inline text says what it is (bold, code, a link) rather than how it looks;
 the renderer picks the look. Every block knows its source lines, so a
 renderer can show the source beside it, lined up.
 
+For an editor, `spans` says where each mark in the text is in the source, so
+it can show the words bold and hide the `**`:
+
+```rust
+let md = "Pack the **camera**.";
+let bold = &mdplus::spans(md)[0];
+assert_eq!((&md[bold.range.clone()], &md[bold.inner.clone()]), ("**camera**", "camera"));
+```
+
 With its default features:
 
 - `highlight`: code in a syntax theme's colors (syntect, with bat's
@@ -36,9 +45,9 @@ HTML blocks on their own.
 
 ```toml
 [dependencies]
-mdplus = "0.1"
+mdplus = "0.3"
 # Or just the document model, without syntect, resvg and Mermaid:
-# mdplus = { version = "0.1", default-features = false }
+# mdplus = { version = "0.3", default-features = false }
 ```
 
 Licensed under the [Mozilla Public License 2.0](LICENSE): use it in

@@ -79,10 +79,27 @@ pub fn spans(md: &str) -> Vec<Span> {
             .map(|(i, _)| i + 1),
     );
     let source = Source { md, lines };
-    let mut spans: Vec<Span> = root.descendants().filter_map(|n| source.span(n)).collect();
+    let mut found: Vec<Span> = root.descendants().filter_map(|n| source.span(n)).collect();
+    // comrak keeps an alert's title as written: its marks are read apart.
+    let text: Vec<&str> = md.split('\n').collect();
+    for alert in root.descendants() {
+        if !matches!(alert.data().value, NodeValue::Alert(_)) {
+            continue;
+        }
+        let line = source.lines[alert.data().sourcepos.start.line.saturating_sub(1)];
+        if let Some((_, Some((at, title)))) = crate::doc::alert_header(&text, alert) {
+            let lead = crate::doc::TITLE_LEAD;
+            let shift = |i: usize| i - lead.len() + line + at;
+            found.extend(spans(&format!("{lead}{title}")).into_iter().map(|mut s| {
+                s.range = shift(s.range.start)..shift(s.range.end);
+                s.inner = shift(s.inner.start)..shift(s.inner.end);
+                s
+            }));
+        }
+    }
     // Footnotes are read last, wherever they're written.
-    spans.sort_by_key(|s| (s.range.start, std::cmp::Reverse(s.range.end)));
-    spans
+    found.sort_by_key(|s| (s.range.start, std::cmp::Reverse(s.range.end)));
+    found
 }
 
 struct Source<'a> {
@@ -273,6 +290,19 @@ mod tests {
         assert_eq!(
             found("***both***"),
             [("***both***", "**both**"), ("**both**", "both")]
+        );
+    }
+
+    #[test]
+    fn marks_in_an_alerts_title() {
+        assert_eq!(
+            found("x\n\n> [!NOTE]- Very **hot** [é](u)\n> `a`\n\n> [!bug]+ *b*\n> c"),
+            [
+                ("**hot**", "hot"),
+                ("[é](u)", "é"),
+                ("`a`", "a"),
+                ("*b*", "b")
+            ]
         );
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "mdplus"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.100"
 description = "Markdown+ documents: GitHub-flavored Markdown with Obsidian's additions, read for any renderer, with links, code highlighting and Mermaid diagrams"

@@ -447,6 +447,7 @@ pub fn parse(md: &str) -> Document {
     let arena = Arena::new();
     let root = parse_document(&arena, md, &options());
     let mut r = Reader {
+        lines: md.split('\n').collect(),
         doc: Document::default(),
         anchors: Anchorizer::new(),
         depth: 0,
@@ -526,6 +527,34 @@ fn embed_size(label: &str) -> Option<(u32, Option<u32>)> {
 }
 
 /// A node's own text: a text node's, or its descendants'.
+/// What a title's read after, for it not to start a line.
+pub(crate) const TITLE_LEAD: &str = "a ";
+
+/// The first line of one of GitHub's alerts, past its `[!NOTE]`: whether it
+/// folds, as an Obsidian callout's `-` or `+` says, and its title with
+/// where in the line that starts.
+#[allow(clippy::type_complexity)]
+pub(crate) fn alert_header<'a>(
+    lines: &[&'a str],
+    alert: Node<'_>,
+) -> Option<(Option<bool>, Option<(usize, &'a str)>)> {
+    let pos = alert.data().sourcepos.start;
+    let line = lines.get(pos.line.checked_sub(1)?)?;
+    let from = pos.column.checked_sub(1)?;
+    let mark = from + line.get(from..)?.find("[!")?;
+    let after = mark + line[mark..].find(']')? + 1;
+    let fold = match line[after..].bytes().next() {
+        Some(b'-') => Some(false),
+        Some(b'+') => Some(true),
+        _ => None,
+    };
+    let rest = &line[after + usize::from(fold.is_some())..];
+    let title = rest.trim_start();
+    let at = line.len() - title.len();
+    let title = title.trim_end();
+    Some((fold, (!title.is_empty()).then_some((at, title))))
+}
+
 fn node_text(node: Node<'_>) -> String {
     match &node.data().value {
         NodeValue::Text(t) => t.to_string(),
@@ -543,13 +572,15 @@ enum Fold {
     Closes(String, String),
 }
 
-struct Reader {
+struct Reader<'a> {
+    /// The source, by line.
+    lines: Vec<&'a str>,
     doc: Document,
     anchors: Anchorizer,
     depth: usize,
 }
 
-impl Reader {
+impl Reader<'_> {
     fn blocks(&mut self, node: Node<'_>) -> Vec<Block> {
         let children: Vec<_> = node.children().collect();
         self.sequence(&children, &mut 0, false)
@@ -692,8 +723,11 @@ impl Reader {
                     // Any kind added later reads as a note.
                     _ => Alert::Note,
                 };
-                let title = match &alert.title {
-                    Some(title) => self.title(title),
+                // comrak keeps an Obsidian fold in the title, and undoes its
+                // escapes: both are read from the source.
+                let (fold, title) = alert_header(&self.lines, node).unwrap_or_default();
+                let title = match title {
+                    Some((_, title)) => self.title(title),
                     None => vec![Inline::Text(
                         alert.alert_type.default_title().to_string(),
                         Style::default(),
@@ -702,7 +736,7 @@ impl Reader {
                 BlockKind::Alert {
                     kind,
                     title,
-                    fold: None,
+                    fold,
                     blocks: self.blocks(node),
                 }
             }
@@ -806,14 +840,19 @@ impl Reader {
         })
     }
 
-    /// An alert's title, which comrak keeps as written: its Markdown read.
+    /// An alert's title, which comrak keeps as written: its Markdown read,
+    /// as words within a line, so one like `- this` isn't a list.
     fn title(&mut self, title: &str) -> Vec<Inline> {
         let arena = Arena::new();
-        let root = parse_document(&arena, title, &options());
+        let line = format!("{TITLE_LEAD}{title}");
+        let root = parse_document(&arena, &line, &options());
         let Some(first) = root.first_child() else {
             return vec![Inline::Text(title.to_string(), Style::default())];
         };
-        self.inlines(first)
+        let mut title = self.inlines(first);
+        strip_chars(&mut title, TITLE_LEAD.len());
+        title.retain(|i| !matches!(i, Inline::Text(t, _) if t.is_empty()));
+        title
     }
 
     /// An Obsidian callout: a quote whose first line is `[!kind]`, maybe
@@ -1117,6 +1156,38 @@ mod tests {
 
     fn text(style: Style, s: &str) -> Inline {
         Inline::Text(s.into(), style)
+    }
+
+    /// GitHub's own kinds fold as the rest of Obsidian's do.
+    #[test]
+    fn githubs_alerts_fold() {
+        let md = "> [!warning]- Very **hot** \\*x\n> a\n\n> [!TIP]+\n> b\n\n> [!note] - a dash\n> c\n\n- > > [!note]-\r\n  > > d\r\n";
+        let mut found = Vec::new();
+        fn alerts(blocks: &[Block], found: &mut Vec<(Alert, Option<bool>, String)>) {
+            for b in blocks {
+                match &b.kind {
+                    BlockKind::Alert {
+                        kind, title, fold, ..
+                    } => found.push((*kind, *fold, inline_text(title))),
+                    BlockKind::Quote(blocks) => alerts(blocks, found),
+                    BlockKind::List { items, .. } => {
+                        items.iter().for_each(|i| alerts(&i.blocks, found))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        alerts(&parse(md).blocks, &mut found);
+        let found: Vec<_> = found.iter().map(|(k, f, t)| (*k, *f, t.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                (Alert::Warning, Some(false), "Very hot *x"),
+                (Alert::Tip, Some(true), "Tip"),
+                (Alert::Note, None, "- a dash"),
+                (Alert::Note, Some(false), "Note"),
+            ]
+        );
     }
 
     #[test]

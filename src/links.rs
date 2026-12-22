@@ -134,6 +134,21 @@ impl WikiIndex {
         WikiIndex { files }
     }
 
+    /// The files at `paths`, already known: nothing on the disk is read.
+    /// They're all under one folder, and named from it.
+    pub fn from_paths(paths: impl IntoIterator<Item = PathBuf>) -> WikiIndex {
+        let mut paths: Vec<_> = paths.into_iter().collect();
+        paths.sort_by_cached_key(|p| (p.components().count(), p.clone()));
+        let mut files: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+        for path in paths {
+            if let Some(name) = path.file_name() {
+                let name = name.to_string_lossy().to_lowercase();
+                files.entry(name).or_default().push(path);
+            }
+        }
+        WikiIndex { files }
+    }
+
     /// The file a wiki link's target names (`Trip plan`, `Trip plan#Day 2`,
     /// `shot.png`, `Trips/Trip plan`), if there is one.
     pub fn resolve(&self, target: &str) -> Option<&Path> {
@@ -211,6 +226,18 @@ mod tests {
             dir.join("repo").canonicalize().unwrap()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn finds_wiki_targets_among_known_paths() {
+        let index = WikiIndex::from_paths(
+            ["Trips/old/Plan.md", "Trips/Plan.md", "a.png"].map(PathBuf::from),
+        );
+        let found = |t: &str| index.resolve(t).map(|p| p.to_string_lossy().into_owned());
+        assert_eq!(found("plan").as_deref(), Some("Trips/Plan.md"));
+        assert_eq!(found("old/Plan#x").as_deref(), Some("Trips/old/Plan.md"));
+        assert_eq!(found("a.png").as_deref(), Some("a.png"));
+        assert_eq!(found("b"), None);
     }
 
     #[test]

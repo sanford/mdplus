@@ -40,14 +40,20 @@ With its default features:
 - `diagrams`: Mermaid diagrams and SVG files drawn to pixels
   (mermaid-rs-renderer and resvg).
 
+And one that's off until asked for:
+
+- `folder`: a folder of Markdown files, for an app that browses one. It
+  lists them (skipping what `.gitignore` does) as a tree, indexes the links
+  between them in both directions, wiki links too, and searches their text.
+
 `links` resolves links that point into the file system, and `html` reads
 HTML blocks on their own.
 
 ```toml
 [dependencies]
-mdplus = "0.3"
+mdplus = "0.4"
 # Or just the document model, without syntect, resvg and Mermaid:
-# mdplus = { version = "0.3", default-features = false }
+# mdplus = { version = "0.4", default-features = false }
 ```
 
 Licensed under the [Mozilla Public License 2.0](LICENSE): use it in

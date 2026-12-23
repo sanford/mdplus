@@ -8,6 +8,8 @@ pub mod code;
 #[cfg(feature = "diagrams")]
 pub mod diagram;
 mod doc;
+#[cfg(feature = "folder")]
+pub mod folder;
 pub mod html;
 pub mod links;
 mod spans;

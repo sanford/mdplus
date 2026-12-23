@@ -21,8 +21,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked --all-features
       # Without its optional features: the document model alone.
       - run: cargo test --locked --no-default-features
 
@@ -34,4 +34,4 @@ jobs:
       - run: |
           v=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)
           rustup toolchain install "$v" --profile minimal && rustup default "$v"
-      - run: cargo build --locked
+      - run: cargo build --locked --all-features
